@@ -184,6 +184,9 @@ SWITCHES = frozenset(
         "cleanup.with_priority_fee",
         "filters.checks[].enabled",
         "filters.checks[].required",
+        "paper.enabled",
+        "paper.rugcheck",
+        "paper.ata_rent_reclaimed",
     }
 )
 
@@ -246,9 +249,12 @@ def get_nested_value(config: dict, path: str) -> Any:
 def validate_config(config: dict) -> None:
     """Validate the configuration against defined rules with platform support."""
     # Validate required fields
+    paper = is_paper_config(config)
+    if paper:
+        validate_paper_config(config)
     for field in REQUIRED_FIELDS:
-        if field == "private_key" and "keystore" in config:
-            continue  # the keystore stands in for it, checked below
+        if field == "private_key" and ("keystore" in config or paper):
+            continue  # the keystore stands in for it, checked below; paper has none
         get_nested_value(config, field)
     # The name keys the bot's positions file: without one the bot would keep
     # its open positions in memory only, and shutdown cleanup could burn them.
@@ -394,6 +400,44 @@ def validate_checks_config(config: dict) -> None:
                 f"filters.checks entry {entry!r}: budget must be a number of "
                 f"seconds above 0"
             )
+
+
+def is_paper_config(config: dict) -> bool:
+    """Whether the config asks for paper mode (`paper.enabled: true`)."""
+    paper = config.get("paper")
+    return isinstance(paper, dict) and paper.get("enabled") is True
+
+
+def validate_paper_config(config: dict) -> None:
+    """A paper bot holds no wallet: a key or a keystore is an error.
+
+    Raises:
+        ValueError: The config carries a key or keystore, or a `paper` value is
+            out of range
+    """
+    if "private_key" in config or "keystore" in config:
+        msg = (
+            "paper mode takes no private_key or keystore: it never signs, and "
+            "generates a throwaway keypair holding 0 SOL"
+        )
+        raise ValueError(msg)
+    paper = config["paper"]
+    for key, low, high in (
+        ("balance_sol", 0, 1_000),
+        ("trade_size_sol", 0, 100),
+        ("max_positions", 1, 100),
+        ("poll_interval_s", 1, 3_600),
+        ("latency_min_s", 0, 60),
+        ("latency_max_s", 0, 60),
+    ):
+        value = paper.get(key)
+        if value is not None and (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not low <= value <= high
+        ):
+            msg = f"paper.{key} must be a number between {low} and {high}"
+            raise ValueError(msg)
 
 
 BOTH_WALLET_KEYS = (

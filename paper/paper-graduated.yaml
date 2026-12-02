@@ -1,0 +1,63 @@
+# PAPER MODE bot: buys coins that have just graduated to PumpSwap, in simulation.
+# Nothing is signed or sent: there is no wallet, `paper.enabled: true` makes the
+# bot use a client that raises on any send (src/paper/guard.py), and a config
+# with paper.enabled off fails to load for lack of a private_key.
+
+name: "paper-graduated"
+# Public endpoints, no key. Respect their rate limits: node.max_rps is low.
+rpc_endpoint: "https://api.mainnet-beta.solana.com"
+wss_endpoint: "wss://api.mainnet-beta.solana.com"
+
+enabled: true
+separate_process: false
+platform: "pump_fun"
+
+paper:
+  enabled: true
+  state_dir: "/workspace/chainstack-paper"   # trades.jsonl, events.jsonl, state.json
+  balance_sol: 0.5
+  trade_size_sol: 0.05
+  max_positions: 3
+  poll_interval_s: 5          # pool reserves polled this often (one batched RPC call)
+  latency_min_s: 1.0          # a fill uses the pool state this long after the signal
+  latency_max_s: 2.0
+  base_fee_sol: 0.000005
+  priority_fee_sol: 0.0001
+  ata_rent_reclaimed: true    # rent paid on the buy comes back when the account closes
+  rugcheck: true              # public RugCheck summary; skips "danger" risks, fails open
+  exit_rules:
+    stop_early: 0.30          # -30% during the first early_window_s
+    early_window_s: 600
+    stop_late: 0.15           # -15% afterwards
+    half_sell_at: 0.50        # sell half at +50%
+    trail_start: 0.30         # trailing stop armed once the peak is +30%
+    trail_gap: 0.25           # sells at 25% below the peak
+    max_hold_s: 5400          # close after 90 minutes
+
+trade:
+  entry: "migration"          # buy coins as they graduate to PumpSwap
+  buy_amount: 0.05
+  buy_slippage: 0.08
+  sell_slippage: 0.08
+  extreme_fast_mode: false    # required by entry: migration
+  exit_strategy: "manual"     # unused in paper mode; exits come from paper.exit_rules
+  max_open_positions: 3
+
+filters:
+  listener_type: "logs"
+  max_token_age: 30           # a migration report waiting longer than this is dropped
+  checks:
+    - name: mayhem            # skip pump.fun mayhem-mode coins
+    - name: top_holders       # skip a coin whose 10 biggest wallets hold > 30%
+      max_share: 0.3
+      required: false         # public RPC often answers 429: then the coin passes, unchecked
+      budget: 25              # seconds; the default 2 s is shorter than one 429 back-off
+
+retries:
+  max_attempts: 1
+
+cleanup:
+  mode: "disabled"
+
+node:
+  max_rps: 4

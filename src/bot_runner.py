@@ -34,6 +34,7 @@ from config_loader import (
     disabled_in_yaml,
     get_platform_from_config,
     get_supported_listeners_for_platform,
+    is_paper_config,
     load_bot_config,
     print_config_summary,
     validate_platform_listener_combination,
@@ -395,6 +396,9 @@ async def _start_unlocked(cfg: dict, positions_file: str | None) -> bool:
         )
         return False
 
+    if is_paper_config(cfg):
+        return await _start_paper(cfg, platform, checks, positions_file)
+
     if "keystore" in cfg:
         try:
             unlock_keystore(cfg)
@@ -424,6 +428,34 @@ async def _start_unlocked(cfg: dict, positions_file: str | None) -> bool:
         # Logged here, masked, and not re-raised: in its own process the error
         # would reach multiprocessing, which prints it raw.
         logger.exception(f"Failed to initialize or start trader: {e}")
+        return False
+    return not trader.stopped_on_error
+
+
+async def _start_paper(
+    cfg: dict, platform: Platform, checks: list, positions_file: str | None
+) -> bool:
+    """Run a `paper.enabled` bot: the same intake, simulated fills, no wallet.
+
+    The settings carry an empty `private_key`: paper mode holds no key, and
+    `PaperSolanaClient` refuses every transaction send besides.
+    """
+    from paper.trader import PaperTrader
+
+    if platform is not Platform.PUMP_FUN or cfg["trade"].get("entry") != "migration":
+        logger.error(
+            f"Bot '{cfg['name']}' not started: paper mode runs pump_fun with "
+            f"trade.entry: migration"
+        )
+        return False
+    cfg["private_key"] = ""
+    try:
+        trader = PaperTrader(
+            build_trader_settings(cfg, platform, positions_file), cfg, checks=checks
+        )
+        await trader.start()
+    except Exception as e:
+        logger.exception(f"Failed to initialize or start the paper trader: {e}")
         return False
     return not trader.stopped_on_error
 
